@@ -1,0 +1,427 @@
+﻿import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:qr_flutter/qr_flutter.dart';
+
+import '../../core/constants/api_config.dart';
+
+class GenerateQrcodeScreen extends StatefulWidget {
+  const GenerateQrcodeScreen({super.key});
+
+  @override
+  State<GenerateQrcodeScreen> createState() =>
+      _GenerateQrcodeScreenState();
+}
+
+class _GenerateQrcodeScreenState extends State<GenerateQrcodeScreen> {
+  List<Map<String, dynamic>> _turmas = [];
+
+  int? _turmaSelecionada;
+  String? _token;
+  String? _tipo;
+  String? _mensagemErro;
+
+  bool _carregandoTurmas = true;
+  bool _iniciandoAula = false;
+  bool _gerandoQr = false;
+  bool _aulaIniciada = false;
+
+  Timer? _timerQr;
+
+  @override
+  void initState() {
+    super.initState();
+    _buscarTurmas();
+  }
+
+  @override
+  void dispose() {
+    _timerQr?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _buscarTurmas() async {
+    setState(() {
+      _carregandoTurmas = true;
+      _mensagemErro = null;
+    });
+
+    try {
+      final resposta = await http.get(
+        Uri.parse('$apiBaseUrl/classes'),
+      );
+
+      if (resposta.statusCode != 200) {
+        throw Exception('Erro ao carregar turmas.');
+      }
+
+      final dados = jsonDecode(resposta.body) as List;
+
+      final turmas = dados.map((item) {
+        return Map<String, dynamic>.from(item as Map);
+      }).toList();
+
+      if (!mounted) return;
+
+      setState(() {
+        _turmas = turmas;
+        _turmaSelecionada = null;
+        _carregandoTurmas = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _carregandoTurmas = false;
+        _mensagemErro = 'Não foi possível carregar as turmas. '
+            'Verifique se o servidor está ligado.';
+      });
+    }
+  }
+
+  Future<void> _iniciarAula() async {
+    final classId = _turmaSelecionada;
+
+    if (classId == null) {
+      _mostrarMensagem('Selecione uma turma primeiro.');
+      return;
+    }
+
+    setState(() {
+      _iniciandoAula = true;
+      _mensagemErro = null;
+    });
+
+    try {
+      final resposta = await http.post(
+        Uri.parse('$apiBaseUrl/classes/$classId/sessions/start'),
+        headers: {'Content-Type': 'application/json'},
+      );
+
+      final dados = jsonDecode(resposta.body);
+
+      if (resposta.statusCode != 200 &&
+          resposta.statusCode != 201) {
+        throw Exception(
+          dados['error']?.toString() ?? 'Erro ao iniciar aula.',
+        );
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _aulaIniciada = true;
+        _iniciandoAula = false;
+      });
+
+      await _gerarQrCode();
+
+      _timerQr?.cancel();
+
+      _timerQr = Timer.periodic(
+        const Duration(seconds: 15),
+        (_) => _gerarQrCode(),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _iniciandoAula = false;
+        _mensagemErro = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  Future<void> _gerarQrCode() async {
+    final classId = _turmaSelecionada;
+
+    if (classId == null || !_aulaIniciada || _gerandoQr) {
+      return;
+    }
+
+    setState(() {
+      _gerandoQr = true;
+    });
+
+    try {
+      final resposta = await http.post(
+        Uri.parse('$apiBaseUrl/classes/$classId/qr-token'),
+        headers: {'Content-Type': 'application/json'},
+      );
+
+      final dados = jsonDecode(resposta.body);
+
+      if (resposta.statusCode != 201) {
+        throw Exception(
+          dados['error']?.toString() ?? 'Erro ao gerar QR Code.',
+        );
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _token = dados['token']?.toString();
+        _tipo = dados['tipo']?.toString();
+        _mensagemErro = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _mensagemErro =
+            e.toString().replaceFirst('Exception: ', '');
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _gerandoQr = false;
+        });
+      }
+    }
+  }
+
+  void _encerrarTela() {
+    _timerQr?.cancel();
+    Navigator.pop(context);
+  }
+
+  void _mostrarMensagem(String mensagem) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(mensagem)),
+    );
+  }
+
+  String _nomeTurma(Map<String, dynamic> turma) {
+    final materia = turma['materia']?.toString() ?? 'Disciplina';
+    final nome = turma['turma']?.toString() ?? 'Turma';
+
+    return '$materia - $nome';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final turmaAtual = _turmas.where((turma) {
+      return turma['id'] == _turmaSelecionada;
+    }).toList();
+
+    final nomeAtual = turmaAtual.isNotEmpty
+        ? _nomeTurma(turmaAtual.first)
+        : 'Nenhuma turma selecionada';
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Gerar QR Code de Presença'),
+        centerTitle: true,
+      ),
+      body: SafeArea(
+        child: _carregandoTurmas
+            ? const Center(child: CircularProgressIndicator())
+            : SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Icon(
+                      Icons.qr_code_2,
+                      size: 70,
+                      color: Colors.blue,
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Chamada por QR Code',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 23,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Selecione uma turma para iniciar a chamada.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 28),
+
+                    DropdownButtonFormField<int>(
+                      value: _turmaSelecionada,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Disciplina / Turma',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: _turmas.map((turma) {
+                        final id = int.tryParse(
+                          turma['id'].toString(),
+                        );
+
+                        if (id == null) {
+                          return null;
+                        }
+
+                        return DropdownMenuItem<int>(
+                          value: id,
+                          child: Text(
+                            _nomeTurma(turma),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        );
+                      }).whereType<DropdownMenuItem<int>>().toList(),
+                      onChanged: _aulaIniciada
+                          ? null
+                          : (valor) {
+                              setState(() {
+                                _turmaSelecionada = valor;
+                              });
+                            },
+                    ),
+
+                    const SizedBox(height: 20),
+
+                    if (!_aulaIniciada)
+                      ElevatedButton.icon(
+                        onPressed: _iniciandoAula
+                            ? null
+                            : _iniciarAula,
+                        icon: _iniciandoAula
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.play_arrow),
+                        label: Text(
+                          _iniciandoAula
+                              ? 'Iniciando aula...'
+                              : 'Iniciar Aula e Gerar QR Code',
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          padding: const EdgeInsets.all(16),
+                          backgroundColor: Colors.blue,
+                          foregroundColor: Colors.white,
+                        ),
+                      ),
+
+                    if (_aulaIniciada) ...[
+                      const SizedBox(height: 12),
+                      Card(
+                        elevation: 2,
+                        child: Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Column(
+                            children: [
+                              const Icon(
+                                Icons.check_circle,
+                                color: Colors.green,
+                                size: 40,
+                              ),
+                              const SizedBox(height: 8),
+                              const Text(
+                                'Aula iniciada!',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 20,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                nomeAtual,
+                                textAlign: TextAlign.center,
+                              ),
+                              const SizedBox(height: 20),
+
+                              if (_token != null)
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  color: Colors.white,
+                                  child: QrImageView(
+                                    data: _token!,
+                                    version: QrVersions.auto,
+                                    size: 240,
+                                  ),
+                                )
+                              else
+                                const CircularProgressIndicator(),
+
+                              const SizedBox(height: 16),
+
+                              Text(
+                                'Tipo: ${_tipo ?? "entrada"}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+
+                              const SizedBox(height: 8),
+
+                              const Text(
+                                'O QR Code é atualizado automaticamente '
+                                'para manter o token válido.',
+                                textAlign: TextAlign.center,
+                              ),
+
+                              const SizedBox(height: 12),
+
+                              if (_gerandoQr)
+                                const LinearProgressIndicator(),
+
+                              const SizedBox(height: 12),
+
+                              ElevatedButton.icon(
+                                onPressed: _gerandoQr
+                                    ? null
+                                    : _gerarQrCode,
+                                icon: const Icon(Icons.refresh),
+                                label: const Text(
+                                  'Atualizar QR Code',
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+
+                    if (_mensagemErro != null) ...[
+                      const SizedBox(height: 16),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.red.shade50,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          _mensagemErro!,
+                          style: const TextStyle(
+                            color: Colors.red,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ],
+
+                    const SizedBox(height: 24),
+
+                    OutlinedButton.icon(
+                      onPressed: _encerrarTela,
+                      icon: const Icon(Icons.arrow_back),
+                      label: const Text('Voltar'),
+                    ),
+
+                    if (_turmas.isEmpty && !_carregandoTurmas) ...[
+                      const SizedBox(height: 12),
+                      ElevatedButton(
+                        onPressed: _buscarTurmas,
+                        child: const Text('Tentar novamente'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+      ),
+    );
+  }
+}

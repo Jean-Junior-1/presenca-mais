@@ -1,0 +1,223 @@
+﻿import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+
+import '../../core/constants/api_config.dart';
+import '../../core/constants/app_colors.dart';
+import '../../core/constants/app_text_styles.dart';
+
+class RelatorioAulasScreen extends StatefulWidget {
+  const RelatorioAulasScreen({super.key});
+
+  @override
+  State<RelatorioAulasScreen> createState() => _RelatorioAulasScreenState();
+}
+
+class _RelatorioAulasScreenState extends State<RelatorioAulasScreen> {
+  List<Map<String, dynamic>> _turmas = [];
+  int? _classId;
+  List<Map<String, dynamic>> _sessoes = [];
+  bool _carregando = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _carregarTurmas();
+  }
+
+  Future<void> _carregarTurmas() async {
+    try {
+      final r = await http.get(Uri.parse('$apiBaseUrl/classes'));
+      if (!mounted || r.statusCode != 200) return;
+      setState(() {
+        _turmas = (jsonDecode(r.body) as List)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _carregarRelatorio(int id) async {
+    setState(() {
+      _carregando = true;
+      _sessoes = [];
+    });
+    try {
+      final r = await http.get(Uri.parse('$apiBaseUrl/classes/$id/sessions/report'));
+      if (!mounted) return;
+      if (r.statusCode == 200) {
+        setState(() {
+          _sessoes = (jsonDecode(r.body) as List)
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+        });
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _carregando = false);
+    }
+  }
+
+  String _data(dynamic iso) {
+    final partes = (iso?.toString() ?? '').split('-');
+    return partes.length == 3 ? '${partes[2]}/${partes[1]}/${partes[0]}' : 'Data não informada';
+  }
+
+  Widget _linhaEntrada(Map<String, dynamic> e) {
+    final atrasado = e['status'] == 'Atrasado';
+    final minutos = (e['minutos_atraso'] as num?)?.toInt() ?? 0;
+    final saida = e['saida'];
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Icon(
+            atrasado ? Icons.schedule : Icons.check_circle,
+            size: 18,
+            color: atrasado ? Colors.orange : Colors.green,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              e['aluno']?.toString() ?? '',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          Text(
+            'entrou ${e['entrada'] ?? '--:--'}'
+            '${atrasado ? ' (+$minutos min)' : ''}'
+            '${saida != null ? ' · saiu $saida' : ''}',
+            style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _cardSessao(Map<String, dynamic> s) {
+    final entradas = (s['entradas'] as List? ?? []).cast<Map<String, dynamic>>();
+    final ausentes = (s['ausentes'] as List? ?? []).cast<String>();
+    final encerrada = s['status'] == 'encerrada';
+    final corStatus = encerrada ? Colors.green : Colors.orange;
+    final conteudo = s['content']?.toString();
+    final semConteudo = conteudo == null || conteudo.trim().isEmpty;
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _data(s['data']),
+                    style: AppTextStyles.bodyLarge.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: corStatus.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    encerrada ? 'Encerrada' : 'Em andamento',
+                    style: TextStyle(color: corStatus, fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Início ${s['inicio'] ?? '--:--'} · Fim ${s['fim'] ?? '--:--'}',
+              style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              semConteudo ? 'Conteúdo não preenchido' : conteudo!,
+              style: TextStyle(
+                fontStyle: semConteudo ? FontStyle.italic : FontStyle.normal,
+              ),
+            ),
+            const Divider(height: 24),
+            Text(
+              'Presentes: ${entradas.length} · Ausentes: ${ausentes.length}',
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            ...entradas.map(_linhaEntrada),
+            if (ausentes.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Faltaram: ${ausentes.join(', ')}',
+                style: const TextStyle(color: Colors.red, fontSize: 13),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildConteudo() {
+    if (_classId == null) {
+      return const Center(child: Text('Escolha uma turma para ver o relatório.'));
+    }
+    if (_carregando) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_sessoes.isEmpty) {
+      return const Center(child: Text('Nenhuma aula iniciada nesta turma.'));
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: _sessoes.length,
+      itemBuilder: (_, i) => _cardSessao(_sessoes[i]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        title: const Text('Relatório de aulas'),
+        backgroundColor: AppColors.surface,
+        foregroundColor: AppColors.primary,
+        elevation: 0,
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: DropdownButtonFormField<int>(
+              value: _classId,
+              decoration: const InputDecoration(
+                labelText: 'Turma',
+                border: OutlineInputBorder(),
+              ),
+              items: _turmas
+                  .map((t) => DropdownMenuItem<int>(
+                        value: t['id'] as int,
+                        child: Text('${t['materia']} · ${t['turma']}'),
+                      ))
+                  .toList(),
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() => _classId = v);
+                _carregarRelatorio(v);
+              },
+            ),
+          ),
+          Expanded(child: _buildConteudo()),
+        ],
+      ),
+    );
+  }
+}
