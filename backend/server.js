@@ -883,6 +883,15 @@ app.post('/api/student/check-in-manual', async (req, res) => {
     if (!sessao || sessao.status !== 'aberta') {
       return res.status(400).json({ error: 'Não há aula aberta para esta turma.' });
     }
+    const liberacao = await pool.query(
+      'SELECT codigo_liberado FROM class_sessions WHERE id = $1',
+      [sessao.id]
+    );
+    const liberado = liberacao.rows[0] && liberacao.rows[0].codigo_liberado === true;
+    const minutos = Math.max(0, Number(sessao.minutos) || 0);
+    if (!liberado && minutos <= TOLERANCIA_MIN) {
+      return res.status(400).json({ error: 'O código ainda não foi liberado pelo professor.' });
+    }
     if (String(codigo).trim() !== sessao.manual_code) {
       return res.status(400).json({ error: 'Código incorreto.' });
     }
@@ -897,17 +906,15 @@ app.post('/api/student/check-in-manual', async (req, res) => {
     if (jaEntrou.rows.length > 0) {
       return res.status(409).json({ error: 'Sua entrada nesta aula já foi registrada.' });
     }
-    const minutos = Math.max(0, Number(sessao.minutos) || 0);
-    const atrasado = minutos > TOLERANCIA_MIN;
     await pool.query(
       `INSERT INTO attendance_records
          (student_id, class_id, status, date, session_id, entrada_em, minutos_atraso, metodo)
-       VALUES ($1, $2, $3, NOW() AT TIME ZONE $4, $5, NOW() AT TIME ZONE $4, $6, 'codigo')`,
-      [student_id, class_id, atrasado ? 'Atrasado' : 'Presente', FUSO, sessao.id, minutos]
+       VALUES ($1, $2, 'Atrasado', NOW() AT TIME ZONE $3, $4, NOW() AT TIME ZONE $3, $5, 'codigo')`,
+      [student_id, class_id, FUSO, sessao.id, minutos]
     );
     const turma = await pool.query('SELECT materia, turma FROM classes WHERE id = $1', [class_id]);
     res.status(201).json({
-      message: atrasado ? `Entrada registrada com ${minutos} min após o início.` : 'Entrada registrada!',
+      message: `Entrada registrada com ${minutos} min após o início.`,
       materia: turma.rows[0].materia,
       turma: turma.rows[0].turma,
     });
@@ -916,7 +923,6 @@ app.post('/api/student/check-in-manual', async (req, res) => {
     res.status(500).json({ error: 'Erro ao registrar entrada.' });
   }
 });
-
 app.get('/api/classes/:class_id/sessions/report', async (req, res) => {
   try {
     const sessoes = await pool.query(
@@ -986,6 +992,56 @@ app.get('/api/sessions/:session_id/entradas', async (req, res) => {
   } catch (error) {
     console.error('Erro ao buscar entradas:', error);
     res.status(500).json({ error: 'Erro ao buscar entradas.' });
+  }
+});
+// ==========================================
+// 7D. CÓDIGO PARA ATRASADOS
+// ==========================================
+pool.query('ALTER TABLE class_sessions ADD COLUMN IF NOT EXISTS codigo_liberado BOOLEAN DEFAULT FALSE')
+  .catch((err) => console.error('Erro ao criar coluna codigo_liberado:', err));
+
+// Situação do código: liberado pelo professor ou já passaram 15 min
+app.get('/api/sessions/:session_id/codigo', async (req, res) => {
+  try {
+    const r = await pool.query(
+      `SELECT cs.codigo_liberado,
+              EXTRACT(EPOCH FROM ((NOW() AT TIME ZONE $2) - cs.started_at))::int / 60 AS minutos
+       FROM class_sessions cs
+       WHERE cs.id = $1`,
+      [req.params.session_id, FUSO]
+    );
+    if (r.rows.length === 0) {
+      return res.status(404).json({ error: 'Aula não encontrada.' });
+    }
+    const liberado = r.rows[0].codigo_liberado === true;
+    const minutos = Number(r.rows[0].minutos) || 0;
+    res.status(200).json({
+      liberado,
+      minutos,
+      pode_usar: liberado || minutos > TOLERANCIA_MIN,
+    });
+  } catch (error) {
+    console.error('Erro ao consultar código:', error);
+    res.status(500).json({ error: 'Erro ao consultar código.' });
+  }
+});
+
+// Professor: libera o código para atrasados
+app.post('/api/sessions/:session_id/liberar-codigo', async (req, res) => {
+  try {
+    const r = await pool.query(
+      `UPDATE class_sessions SET codigo_liberado = TRUE
+       WHERE id = $1 AND status IN ('aberta', 'saida')
+       RETURNING id`,
+      [req.params.session_id]
+    );
+    if (r.rows.length === 0) {
+      return res.status(400).json({ error: 'Esta aula não está aberta.' });
+    }
+    res.status(200).json({ message: 'Código liberado para atrasados.' });
+  } catch (error) {
+    console.error('Erro ao liberar código:', error);
+    res.status(500).json({ error: 'Erro ao liberar código.' });
   }
 });
 const PORT = process.env.PORT || 3000;
