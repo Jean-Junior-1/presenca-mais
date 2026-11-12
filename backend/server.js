@@ -960,6 +960,34 @@ app.get('/api/classes/:class_id/sessions/report', async (req, res) => {
     res.status(500).json({ error: 'Erro ao gerar relatório.' });
   }
 });
+// ==========================================
+// 7C. ENTRADAS DA AULA (ÚLTIMOS REGISTROS E RELATÓRIO)
+// ==========================================
+app.get('/api/sessions/:session_id/entradas', async (req, res) => {
+  try {
+    const limite = Number(req.query.limit) || 0;
+    const r = await pool.query(
+      `SELECT u.name AS aluno, a.status, a.metodo, a.minutos_atraso,
+              TO_CHAR(a.entrada_em, 'HH24:MI') AS entrada,
+              TO_CHAR(a.saida_em, 'HH24:MI') AS saida,
+              ROUND(EXTRACT(EPOCH FROM (a.entrada_em - cs.started_at)) / 60)::int AS min_apos_inicio,
+              CASE WHEN cs.ended_at IS NOT NULL
+                   THEN ROUND(EXTRACT(EPOCH FROM (cs.ended_at - a.entrada_em)) / 60)::int
+              END AS min_antes_fim
+       FROM attendance_records a
+       JOIN users u ON u.id = a.student_id
+       JOIN class_sessions cs ON cs.id = a.session_id
+       WHERE a.session_id = $1 AND a.entrada_em IS NOT NULL
+       ORDER BY a.entrada_em DESC`,
+      [req.params.session_id]
+    );
+    const linhas = limite > 0 ? r.rows.slice(0, limite) : r.rows;
+    res.status(200).json(linhas);
+  } catch (error) {
+    console.error('Erro ao buscar entradas:', error);
+    res.status(500).json({ error: 'Erro ao buscar entradas.' });
+  }
+});
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`🚀 Servidor rodando na porta ${PORT}`);
