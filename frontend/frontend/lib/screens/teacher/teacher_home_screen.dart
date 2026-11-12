@@ -4,6 +4,8 @@ import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_text_styles.dart';
 import '../../providers/auth_provider.dart';
 import 'generate_qrcode_screen.dart';
+import 'teacher_pending_banner.dart';
+import 'analise_faltas_screen.dart';
 
 class TeacherHomeScreen extends StatelessWidget {
   const TeacherHomeScreen({super.key});
@@ -42,7 +44,10 @@ class TeacherHomeScreen extends StatelessWidget {
           padding: const EdgeInsets.all(20.0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+            children: [ 
+              TeacherPendingBanner(),
+              const SizedBox(height: 16),
+              
               // Cartão de Saudação do Professor
               Container(
                 width: double.infinity,
@@ -91,6 +96,23 @@ class TeacherHomeScreen extends StatelessWidget {
                     context,
                     MaterialPageRoute(
                       builder: (context) => const GenerateQrcodeScreen(),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 16),
+                            // Opção: Análise de Faltas
+              _buildTeacherActionCard(
+                context: context,
+                icon: Icons.fact_check_outlined,
+                title: 'Análise de Faltas',
+                subtitle: 'Aceite ou recuse as justificativas enviadas pelos alunos',
+                color: Colors.deepPurple,
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => AnaliseFaltasScreen(),
                     ),
                   );
                 },

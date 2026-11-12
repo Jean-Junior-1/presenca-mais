@@ -1,3 +1,4 @@
+import '../../widgets/notification_bell.dart';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -19,7 +20,7 @@ class StudentDashboardScreen extends StatefulWidget {
 }
 
 class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
-  final String _baseUrl = 'https://presenca-mais.onrender.com/api';
+  final String _baseUrl = 'https://presenca-mais-s44m.onrender.com/api';
 
   List<dynamic> _turmasDisponiveis = [];
   bool _isLoading = true;
@@ -38,31 +39,41 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
     setState(() => _isLoading = true);
 
     try {
-      final responseTurmas = await http.get(
-        Uri.parse('$_baseUrl/classes'),
-      );
-
+      final responseTurmas = await http.get(Uri.parse('$_baseUrl/classes'));
       if (!mounted) return;
 
-      if (responseTurmas.statusCode == 200) {
-        final todas = jsonDecode(responseTurmas.body);
-
-        for (var turma in todas) {
-          turma['absences'] = turma['absences'] ?? 0;
-        }
-
-        setState(() {
-          _turmasDisponiveis = todas;
-          _isLoading = false;
-        });
-      } else {
+      if (responseTurmas.statusCode != 200) {
         setState(() => _isLoading = false);
+        return;
       }
+
+      final todas = (jsonDecode(responseTurmas.body) as List)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+
+      final mapaFaltas = <int, int>{};
+      final responseFaltas = await http.get(
+        Uri.parse('$_baseUrl/student/${widget.studentId}/absences'),
+      );
+      if (responseFaltas.statusCode == 200) {
+        for (final f in jsonDecode(responseFaltas.body) as List) {
+          mapaFaltas[(f['class_id'] as num).toInt()] =
+              (f['absences'] as num).toInt();
+        }
+      }
+
+      for (final turma in todas) {
+        turma['absences'] = mapaFaltas[(turma['id'] as num).toInt()] ?? 0;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _turmasDisponiveis = todas;
+        _isLoading = false;
+      });
     } catch (e) {
       if (!mounted) return;
-
       setState(() => _isLoading = false);
-
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Erro ao carregar dados: $e'),
@@ -71,7 +82,6 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
       );
     }
   }
-
   // ==========================================
   // MATRICULAR EM UMA TURMA
   // ==========================================
@@ -94,7 +104,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
       if (response.statusCode == 201) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Matrícula efetuada com sucesso!'),
+            content: Text('MatrÃ­cula efetuada com sucesso!'),
             backgroundColor: Colors.green,
           ),
         );
@@ -117,7 +127,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Erro de conexão: $e'),
+          content: Text('Erro de conexÃ£o: $e'),
           backgroundColor: Colors.red,
         ),
       );
@@ -125,7 +135,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
   }
 
   // ==========================================
-  // ENVIAR PRESENÇA AO BACKEND
+  // ENVIAR PRESENÃ‡A AO BACKEND
   // ==========================================
 
   Future<void> _enviarPresencaBackend(
@@ -151,7 +161,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
-              'Presença validada com sucesso! Falta evitada. 🎉',
+              'PresenÃ§a validada com sucesso! Falta evitada. ðŸŽ‰',
             ),
             backgroundColor: Colors.green,
           ),
@@ -162,7 +172,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
-              'Erro ao validar presença no servidor.',
+              'Erro ao validar presenÃ§a no servidor.',
             ),
             backgroundColor: Colors.red,
           ),
@@ -173,7 +183,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Erro de conexão: $e'),
+          content: Text('Erro de conexÃ£o: $e'),
           backgroundColor: Colors.red,
         ),
       );
@@ -265,8 +275,9 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
       backgroundColor: Colors.grey.shade50,
 
       appBar: AppBar(
+        leading: NotificationBell(studentId: widget.studentId),
         title: const Text(
-          'Painel do Aluno - Presença+',
+          'Painel do Aluno - PresenÃ§a+',
         ),
         backgroundColor: Colors.blue,
         foregroundColor: Colors.white,
@@ -285,7 +296,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
 
                 children: [
 
-                  // AVISO DE REPROVAÇÃO
+                  // AVISO DE REPROVAÃ‡ÃƒO
 
                   Container(
                     width: double.infinity,
@@ -316,7 +327,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
 
                             children: [
                               Text(
-                                'Atenção ao Risco de Reprovação',
+                                'AtenÃ§Ã£o ao Risco de ReprovaÃ§Ã£o',
                                 style: TextStyle(
                                   fontWeight: FontWeight.bold,
                                   color: Colors.orangeAccent,
@@ -327,7 +338,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                               SizedBox(height: 4),
 
                               Text(
-                                'As faltas só são contabilizadas se não validar o QR Code da aula.',
+                                'As faltas sÃ³ sÃ£o contabilizadas se nÃ£o validar o QR Code da aula.',
                                 style: TextStyle(
                                   fontSize: 13,
                                   color: Colors.black87,
@@ -342,10 +353,10 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
 
                   const SizedBox(height: 24),
 
-                  // TÍTULO DAS TURMAS
+                  // TÃTULO DAS TURMAS
 
                   const Text(
-                    'Minhas Turmas e Controlo de Presença',
+                    'Minhas Turmas e Controlo de PresenÃ§a',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
@@ -359,7 +370,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
 
                   _turmasDisponiveis.isEmpty
                       ? const Text(
-                          'Nenhuma turma disponível no momento.',
+                          'Nenhuma turma disponÃ­vel no momento.',
                         )
                       : ListView.builder(
                           shrinkWrap: true,
@@ -405,7 +416,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
 
                                   children: [
 
-                                    // NOME DA MATÉRIA
+                                    // NOME DA MATÃ‰RIA
 
                                     Row(
                                       mainAxisAlignment:
@@ -444,7 +455,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
 
                                     const SizedBox(height: 4),
 
-                                    // IDENTIFICAÇÃO DA TURMA
+                                    // IDENTIFICAÃ‡ÃƒO DA TURMA
 
                                     Text(
                                       turma['turma'] ?? '',
@@ -460,7 +471,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
 
                                     if (emRisco)
                                       const Text(
-                                        '⚠️ Em risco de reprovação por falta!',
+                                        'âš ï¸ Em risco de reprovaÃ§Ã£o por falta!',
 
                                         style: TextStyle(
                                           color: Colors.red,
@@ -471,7 +482,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
 
                                     const SizedBox(height: 12),
 
-                                    // BOTÕES
+                                    // BOTÃ•ES
 
                                     Wrap(
                                       spacing: 8,

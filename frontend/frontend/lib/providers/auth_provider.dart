@@ -7,8 +7,8 @@ class AuthProvider with ChangeNotifier {
   final _storage = const FlutterSecureStorage();
 
   // Lembre-se: 'http://10.0.2.2:3000' para Emulador Android.
-  // Use 'https://presenca-mais.onrender.com' para Web ou o seu IP local para telemóvel físico.
-  final String baseUrl = 'https://presenca-mais.onrender.com';
+  // Use 'https://presenca-mais-s44m.onrender.com' para Web ou o seu IP local para telemóvel físico.
+  final String baseUrl = 'https://presenca-mais-s44m.onrender.com';
 
   bool _isAuthenticated = false;
   bool _isLoading = false;

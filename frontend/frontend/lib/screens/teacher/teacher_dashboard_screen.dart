@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'generate_qrcode_screen.dart';
 import 'teacher_classes_screen.dart';
+import 'analise_faltas_screen.dart';
+import 'teacher_pending_banner.dart';
 
 class TeacherDashboardScreen extends StatelessWidget {
   const TeacherDashboardScreen({super.key});
@@ -64,6 +66,11 @@ class TeacherDashboardScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 24),
+
+              // Aviso de justificativas pendentes (some quando não há nenhuma)
+              TeacherPendingBanner(),
+              const SizedBox(height: 16),
+
               const Text(
                 'Painel de Controlo',
                 style: TextStyle(
@@ -74,7 +81,7 @@ class TeacherDashboardScreen extends StatelessWidget {
               ),
               const SizedBox(height: 16),
 
-              // Botão 1: Gerar QR Code Dinâmico (30s)
+              // Botão 1: Gerar QR Code Dinâmico
               _buildMenuCard(
                 context,
                 icon: Icons.qr_code,
@@ -92,7 +99,7 @@ class TeacherDashboardScreen extends StatelessWidget {
               ),
               const SizedBox(height: 12),
 
-              // Botão 2: Minhas Turmas (Com criação dinâmica!)
+              // Botão 2: Minhas Turmas
               _buildMenuCard(
                 context,
                 icon: Icons.book,
@@ -110,7 +117,25 @@ class TeacherDashboardScreen extends StatelessWidget {
               ),
               const SizedBox(height: 12),
 
-              // Botão 3: Relatórios de Frequência
+              // Botão 3: Análise de Faltas
+              _buildMenuCard(
+                context,
+                icon: Icons.fact_check_outlined,
+                iconColor: Colors.deepPurple,
+                title: 'Análise de Faltas',
+                subtitle: 'Aceite ou recuse as justificativas enviadas pelos alunos',
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => AnaliseFaltasScreen(),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+
+              // Botão 4: Relatórios de Frequência
               _buildMenuCard(
                 context,
                 icon: Icons.bar_chart,

@@ -10,6 +10,7 @@ import 'package:file_picker/src/platform/web/file_picker_web.dart';
 import 'package:flutter_secure_storage_web/flutter_secure_storage_web.dart';
 import 'package:geolocator_web/geolocator_web.dart';
 import 'package:mobile_scanner/src/web/mobile_scanner_web.dart';
+import 'package:printing/printing_web.dart';
 import 'package:flutter_web_plugins/flutter_web_plugins.dart';
 
 void registerPlugins([final Registrar? pluginRegistrar]) {
@@ -18,5 +19,6 @@ void registerPlugins([final Registrar? pluginRegistrar]) {
   FlutterSecureStorageWeb.registerWith(registrar);
   GeolocatorPlugin.registerWith(registrar);
   MobileScannerWeb.registerWith(registrar);
+  PrintingPlugin.registerWith(registrar);
   registrar.registerMessageHandler();
 }

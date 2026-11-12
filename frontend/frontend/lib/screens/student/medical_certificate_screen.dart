@@ -33,7 +33,7 @@ class _MedicalCertificateScreenState
   final _formKey = GlobalKey<FormState>();
   final _motivoController = TextEditingController();
 
-  final String _baseUrl = 'https://presenca-mais.onrender.com/api';
+  final String _baseUrl = 'https://presenca-mais-s44m.onrender.com/api';
 
   static const int _maxBytes = 5 * 1024 * 1024;
 
