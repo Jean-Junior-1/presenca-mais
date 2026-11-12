@@ -163,7 +163,7 @@ app.post('/login', async (req, res) => {
       return res.status(401).json({ error: 'Credenciais inválidas.' });
     }
     const user = userResult.rows[0];
-    res.status(200).json({ token: 'token_jwt_123', name: user.name, role: user.role });
+    res.status(200).json({ token: 'token_jwt_123', id: user.id, name: user.name, role: user.role });
   } catch (error) {
     console.error('❌ Erro no /login:', error);
     res.status(500).json({ error: 'Erro interno no servidor.' });
@@ -596,7 +596,370 @@ app.patch('/api/notifications/:id/read', async (req, res) => {
     res.status(500).json({ error: 'Erro ao atualizar notificação.' });
   }
 });
+// Faltas do aluno por turma (aulas encerradas sem entrada, sem compensação e sem atestado aceito)
+app.get('/api/student/:student_id/absences', async (req, res) => {
+  try {
+    const { student_id } = req.params;
+    const r = await pool.query(
+      `SELECT sc.class_id,
+        (SELECT COUNT(*)::int
+           FROM class_sessions cs
+          WHERE cs.class_id = sc.class_id
+            AND cs.status = 'encerrada'
+            AND cs.started_at IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM attendance_records a
+               WHERE a.session_id = cs.id
+                 AND a.student_id = sc.student_id
+                 AND a.entrada_em IS NOT NULL)
+            AND NOT EXISTS (
+              SELECT 1 FROM attendance_records a
+               WHERE a.class_id = sc.class_id
+                 AND a.student_id = sc.student_id
+                 AND a.status = 'Compensada'
+                 AND a.date::date = cs.session_date)
+            AND NOT EXISTS (
+              SELECT 1 FROM medical_certificates mc
+               WHERE mc.class_id = sc.class_id
+                 AND mc.student_id = sc.student_id
+                 AND mc.status = 'Aceito'
+                 AND mc.occurrence_date = cs.session_date)
+        ) AS absences
+       FROM student_classes sc
+       WHERE sc.student_id = $1`,
+      [student_id]
+    );
+    res.status(200).json(r.rows);
+  } catch (error) {
+    console.error('❌ Erro ao calcular faltas:', error);
+    res.status(500).json({ error: 'Erro ao calcular faltas.' });
+  }
+});
+// ==========================================
+// 7A. AULA: TABELAS E SESSÕES
+// ==========================================
+const FUSO = 'America/Belem';
+const TOLERANCIA_MIN = 15;
+const QR_VALIDADE_SEGUNDOS = 20;
 
+async function migrarAula() {
+  try {
+    await pool.query(`
+      ALTER TABLE class_sessions ADD COLUMN IF NOT EXISTS started_at TIMESTAMP;
+      ALTER TABLE class_sessions ADD COLUMN IF NOT EXISTS ended_at TIMESTAMP;
+      ALTER TABLE class_sessions ADD COLUMN IF NOT EXISTS content TEXT;
+      ALTER TABLE class_sessions ADD COLUMN IF NOT EXISTS manual_code VARCHAR(10);
+      ALTER TABLE class_sessions ADD COLUMN IF NOT EXISTS status VARCHAR(20) DEFAULT 'encerrada';
+      ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS session_id INT;
+      ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS entrada_em TIMESTAMP;
+      ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS saida_em TIMESTAMP;
+      ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS minutos_atraso INT;
+      ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS metodo VARCHAR(20);
+      CREATE TABLE IF NOT EXISTS qr_tokens (
+        token VARCHAR(64) PRIMARY KEY,
+        class_id INT NOT NULL,
+        expires_at TIMESTAMP NOT NULL
+      );
+      ALTER TABLE qr_tokens ADD COLUMN IF NOT EXISTS session_id INT;
+      ALTER TABLE qr_tokens ADD COLUMN IF NOT EXISTS tipo VARCHAR(10) DEFAULT 'entrada';
+    `);
+    console.log('Tabelas de aula verificadas.');
+  } catch (err) {
+    console.error('Erro ao migrar tabelas de aula:', err);
+  }
+}
+migrarAula();
+
+async function sessaoAtivaDaTurma(class_id) {
+  const r = await pool.query(
+    `SELECT id, class_id, status, manual_code, content,
+            TO_CHAR(started_at, 'HH24:MI') AS inicio,
+            TO_CHAR(ended_at, 'HH24:MI') AS fim,
+            EXTRACT(EPOCH FROM ((NOW() AT TIME ZONE $2) - started_at))::int / 60 AS minutos,
+            (SELECT COUNT(*)::int FROM attendance_records a
+              WHERE a.session_id = class_sessions.id AND a.entrada_em IS NOT NULL) AS entradas
+     FROM class_sessions
+     WHERE class_id = $1
+       AND session_date = (NOW() AT TIME ZONE $2)::date
+       AND status IN ('aberta', 'saida')
+     ORDER BY id DESC
+     LIMIT 1`,
+    [class_id, FUSO]
+  );
+  return r.rows[0] || null;
+}
+
+app.post('/api/classes/:class_id/sessions/start', async (req, res) => {
+  try {
+    const { class_id } = req.params;
+    const turma = await pool.query('SELECT 1 FROM classes WHERE id = $1', [class_id]);
+    if (turma.rows.length === 0) {
+      return res.status(404).json({ error: 'Turma não encontrada.' });
+    }
+    const hoje = await pool.query(
+      `SELECT status, started_at FROM class_sessions
+       WHERE class_id = $1 AND session_date = (NOW() AT TIME ZONE $2)::date`,
+      [class_id, FUSO]
+    );
+    if (hoje.rows.length > 0 && hoje.rows[0].status === 'encerrada' && hoje.rows[0].started_at) {
+      return res.status(409).json({ error: 'A aula de hoje já foi encerrada.' });
+    }
+    const ativa = await sessaoAtivaDaTurma(class_id);
+    if (ativa) {
+      return res.status(200).json({ session: ativa });
+    }
+    const codigo = String(require('crypto').randomInt(100000, 1000000));
+    await pool.query(
+      `INSERT INTO class_sessions (class_id, session_date, started_at, status, manual_code)
+       VALUES ($1, (NOW() AT TIME ZONE $2)::date, NOW() AT TIME ZONE $2, 'aberta', $3)
+       ON CONFLICT (class_id, session_date) DO UPDATE
+         SET started_at = EXCLUDED.started_at,
+             status = 'aberta',
+             manual_code = EXCLUDED.manual_code,
+             ended_at = NULL,
+             content = NULL`,
+      [class_id, FUSO, codigo]
+    );
+    const sessao = await sessaoAtivaDaTurma(class_id);
+    res.status(201).json({ session: sessao });
+  } catch (error) {
+    console.error('Erro ao iniciar aula:', error);
+    res.status(500).json({ error: 'Erro ao iniciar aula.' });
+  }
+});
+
+app.get('/api/classes/:class_id/sessions/active', async (req, res) => {
+  try {
+    const sessao = await sessaoAtivaDaTurma(req.params.class_id);
+    res.status(200).json({ session: sessao });
+  } catch (error) {
+    console.error('Erro ao buscar aula ativa:', error);
+    res.status(500).json({ error: 'Erro ao buscar aula.' });
+  }
+});
+
+app.post('/api/sessions/:session_id/saida', async (req, res) => {
+  try {
+    const content = String((req.body && req.body.content) || '').trim() || null;
+    const r = await pool.query(
+      `UPDATE class_sessions
+       SET status = 'saida', content = COALESCE($2, content)
+       WHERE id = $1 AND status IN ('aberta', 'saida')
+       RETURNING id`,
+      [req.params.session_id, content]
+    );
+    if (r.rows.length === 0) {
+      return res.status(400).json({ error: 'Esta aula não está aberta.' });
+    }
+    res.status(200).json({ message: 'Chamada de saída iniciada.' });
+  } catch (error) {
+    console.error('Erro ao iniciar saída:', error);
+    res.status(500).json({ error: 'Erro ao iniciar chamada de saída.' });
+  }
+});
+
+app.post('/api/sessions/:session_id/encerrar', async (req, res) => {
+  try {
+    const content = String((req.body && req.body.content) || '').trim() || null;
+    const r = await pool.query(
+      `UPDATE class_sessions
+       SET status = 'encerrada', ended_at = NOW() AT TIME ZONE $2, content = COALESCE($3, content)
+       WHERE id = $1 AND status IN ('aberta', 'saida')
+       RETURNING id`,
+      [req.params.session_id, FUSO, content]
+    );
+    if (r.rows.length === 0) {
+      return res.status(400).json({ error: 'Esta aula já foi encerrada.' });
+    }
+    res.status(200).json({ message: 'Aula encerrada.' });
+  } catch (error) {
+    console.error('Erro ao encerrar aula:', error);
+    res.status(500).json({ error: 'Erro ao encerrar aula.' });
+  }
+});
+// ==========================================
+// 7B. QR, PRESENÇA E RELATÓRIO
+// ==========================================
+app.post('/api/classes/:class_id/qr-token', async (req, res) => {
+  try {
+    const sessao = await sessaoAtivaDaTurma(req.params.class_id);
+    if (!sessao) {
+      return res.status(409).json({ error: 'Inicie a aula antes de gerar o QR Code.' });
+    }
+    const tipo = sessao.status === 'saida' ? 'saida' : 'entrada';
+    const token = require('crypto').randomBytes(16).toString('hex');
+    await pool.query('DELETE FROM qr_tokens WHERE expires_at < (NOW() AT TIME ZONE $1)', [FUSO]);
+    await pool.query(
+      `INSERT INTO qr_tokens (token, class_id, session_id, tipo, expires_at)
+       VALUES ($1, $2, $3, $4, (NOW() AT TIME ZONE $5) + INTERVAL '${QR_VALIDADE_SEGUNDOS} seconds')`,
+      [token, req.params.class_id, sessao.id, tipo, FUSO]
+    );
+    res.status(201).json({ token, expires_in: QR_VALIDADE_SEGUNDOS, tipo });
+  } catch (error) {
+    console.error('Erro ao gerar QR:', error);
+    res.status(500).json({ error: 'Erro ao gerar QR Code.' });
+  }
+});
+
+app.post('/api/student/check-in', async (req, res) => {
+  try {
+    const { student_id, token } = req.body;
+    if (!student_id || !token) {
+      return res.status(400).json({ error: 'QR Code inválido.' });
+    }
+    const qr = await pool.query(
+      `SELECT qt.class_id, qt.session_id, qt.tipo, c.materia, c.turma,
+              EXTRACT(EPOCH FROM ((NOW() AT TIME ZONE $2) - cs.started_at))::int / 60 AS minutos
+       FROM qr_tokens qt
+       JOIN classes c ON c.id = qt.class_id
+       JOIN class_sessions cs ON cs.id = qt.session_id
+       WHERE qt.token = $1 AND qt.expires_at > (NOW() AT TIME ZONE $2)`,
+      [token, FUSO]
+    );
+    if (qr.rows.length === 0) {
+      return res.status(400).json({
+        error: 'QR Code expirado. Aponte para o código atualizado na tela do professor.',
+      });
+    }
+    const info = qr.rows[0];
+    if (!(await isEnrolled(student_id, info.class_id))) {
+      return res.status(403).json({ error: 'Você não está matriculado nesta turma.' });
+    }
+
+    if (info.tipo === 'saida') {
+      const entrada = await pool.query(
+        `SELECT id, saida_em FROM attendance_records
+         WHERE student_id = $1 AND session_id = $2 AND entrada_em IS NOT NULL`,
+        [student_id, info.session_id]
+      );
+      if (entrada.rows.length === 0) {
+        return res.status(400).json({ error: 'Registre sua entrada antes de registrar a saída.' });
+      }
+      if (entrada.rows[0].saida_em) {
+        return res.status(409).json({ error: 'Sua saída já foi registrada.' });
+      }
+      await pool.query(
+        'UPDATE attendance_records SET saida_em = NOW() AT TIME ZONE $2 WHERE id = $1',
+        [entrada.rows[0].id, FUSO]
+      );
+      return res.status(201).json({ message: 'Saída registrada!', materia: info.materia, turma: info.turma });
+    }
+
+    if (Number(info.minutos) > TOLERANCIA_MIN) {
+      return res.status(400).json({
+        error: `O QR de entrada só vale até ${TOLERANCIA_MIN} min após o início. Peça o código da aula ao professor.`,
+      });
+    }
+
+    const jaEntrou = await pool.query(
+      `SELECT 1 FROM attendance_records
+       WHERE student_id = $1 AND session_id = $2 AND entrada_em IS NOT NULL`,
+      [student_id, info.session_id]
+    );
+    if (jaEntrou.rows.length > 0) {
+      return res.status(409).json({ error: 'Sua entrada nesta aula já foi registrada.' });
+    }
+
+    await pool.query(
+      `INSERT INTO attendance_records
+         (student_id, class_id, status, date, session_id, entrada_em, minutos_atraso, metodo)
+       VALUES ($1, $2, 'Presente', NOW() AT TIME ZONE $3, $4, NOW() AT TIME ZONE $3, 0, 'qr')`,
+      [student_id, info.class_id, FUSO, info.session_id]
+    );
+    res.status(201).json({ message: 'Entrada registrada!', materia: info.materia, turma: info.turma });
+  } catch (error) {
+    console.error('Erro no check-in:', error);
+    res.status(500).json({ error: 'Erro ao registrar presença.' });
+  }
+});
+
+app.post('/api/student/check-in-manual', async (req, res) => {
+  try {
+    const { student_id, class_id, codigo } = req.body;
+    if (!student_id || !class_id || !codigo) {
+      return res.status(400).json({ error: 'Informe o código da aula.' });
+    }
+    const sessao = await sessaoAtivaDaTurma(class_id);
+    if (!sessao || sessao.status !== 'aberta') {
+      return res.status(400).json({ error: 'Não há aula aberta para esta turma.' });
+    }
+    if (String(codigo).trim() !== sessao.manual_code) {
+      return res.status(400).json({ error: 'Código incorreto.' });
+    }
+    if (!(await isEnrolled(student_id, class_id))) {
+      return res.status(403).json({ error: 'Você não está matriculado nesta turma.' });
+    }
+    const jaEntrou = await pool.query(
+      `SELECT 1 FROM attendance_records
+       WHERE student_id = $1 AND session_id = $2 AND entrada_em IS NOT NULL`,
+      [student_id, sessao.id]
+    );
+    if (jaEntrou.rows.length > 0) {
+      return res.status(409).json({ error: 'Sua entrada nesta aula já foi registrada.' });
+    }
+    const minutos = Math.max(0, Number(sessao.minutos) || 0);
+    const atrasado = minutos > TOLERANCIA_MIN;
+    await pool.query(
+      `INSERT INTO attendance_records
+         (student_id, class_id, status, date, session_id, entrada_em, minutos_atraso, metodo)
+       VALUES ($1, $2, $3, NOW() AT TIME ZONE $4, $5, NOW() AT TIME ZONE $4, $6, 'codigo')`,
+      [student_id, class_id, atrasado ? 'Atrasado' : 'Presente', FUSO, sessao.id, minutos]
+    );
+    const turma = await pool.query('SELECT materia, turma FROM classes WHERE id = $1', [class_id]);
+    res.status(201).json({
+      message: atrasado ? `Entrada registrada com ${minutos} min após o início.` : 'Entrada registrada!',
+      materia: turma.rows[0].materia,
+      turma: turma.rows[0].turma,
+    });
+  } catch (error) {
+    console.error('Erro no check-in manual:', error);
+    res.status(500).json({ error: 'Erro ao registrar entrada.' });
+  }
+});
+
+app.get('/api/classes/:class_id/sessions/report', async (req, res) => {
+  try {
+    const sessoes = await pool.query(
+      `SELECT id, TO_CHAR(session_date, 'YYYY-MM-DD') AS data, status, content,
+              TO_CHAR(started_at, 'HH24:MI') AS inicio,
+              TO_CHAR(ended_at, 'HH24:MI') AS fim
+       FROM class_sessions
+       WHERE class_id = $1 AND started_at IS NOT NULL
+       ORDER BY session_date DESC, id DESC`,
+      [req.params.class_id]
+    );
+    const resultado = [];
+    for (const s of sessoes.rows) {
+      const entradas = await pool.query(
+        `SELECT u.name AS aluno, a.status, a.minutos_atraso, a.metodo,
+                TO_CHAR(a.entrada_em, 'HH24:MI') AS entrada,
+                TO_CHAR(a.saida_em, 'HH24:MI') AS saida
+         FROM attendance_records a
+         JOIN users u ON u.id = a.student_id
+         WHERE a.session_id = $1 AND a.entrada_em IS NOT NULL
+         ORDER BY a.entrada_em`,
+        [s.id]
+      );
+      const ausentes = await pool.query(
+        `SELECT u.name AS aluno
+         FROM student_classes sc
+         JOIN users u ON u.id = sc.student_id
+         WHERE sc.class_id = $1
+           AND sc.student_id NOT IN (
+             SELECT student_id FROM attendance_records
+             WHERE session_id = $2 AND entrada_em IS NOT NULL
+           )
+         ORDER BY u.name`,
+        [req.params.class_id, s.id]
+      );
+      resultado.push({ ...s, entradas: entradas.rows, ausentes: ausentes.rows.map((r) => r.aluno) });
+    }
+    res.status(200).json(resultado);
+  } catch (error) {
+    console.error('Erro ao gerar relatório:', error);
+    res.status(500).json({ error: 'Erro ao gerar relatório.' });
+  }
+});
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`🚀 Servidor rodando na porta ${PORT}`);
