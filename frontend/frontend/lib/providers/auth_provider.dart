@@ -13,10 +13,14 @@ class AuthProvider with ChangeNotifier {
   bool _isAuthenticated = false;
   bool _isLoading = false;
   String? _userName;
+  int? _userId;
+  String? _userRole;
 
   bool get isAuthenticated => _isAuthenticated;
   bool get isLoading => _isLoading;
   String? get userName => _userName;
+  int? get userId => _userId;
+  String? get userRole => _userRole;
 
   // Função de Login com Debug detalhado
   Future<bool> login(String email, String password) async {
@@ -32,13 +36,16 @@ class AuthProvider with ChangeNotifier {
 
       // DEBUG: Mostra no terminal do VS Code o que o servidor respondeu
       debugPrint('STATUS LOGIN: ${response.statusCode}');
-      debugPrint('RESPOSTA LOGIN: ${response.body}');
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         await _storage.write(key: 'jwt_token', value: data['token']);
-        
+
         _userName = data['name'] ?? (data['user'] != null ? data['user']['name'] : 'Aluno');
+        _userRole = data['role']?.toString();
+
+        final rawId = data['id'] ?? (data['user'] != null ? data['user']['id'] : null);
+        _userId = rawId == null ? null : int.tryParse(rawId.toString());
 
         _isAuthenticated = true;
         _isLoading = false;
@@ -73,7 +80,6 @@ class AuthProvider with ChangeNotifier {
 
       // DEBUG: Mostra no terminal do VS Code o que o servidor respondeu no registo
       debugPrint('STATUS REGISTO: ${response.statusCode}');
-      debugPrint('RESPOSTA REGISTO: ${response.body}');
 
       _isLoading = false;
       notifyListeners();
@@ -95,6 +101,8 @@ class AuthProvider with ChangeNotifier {
     await _storage.delete(key: 'jwt_token');
     _isAuthenticated = false;
     _userName = null;
+    _userId = null;
+    _userRole = null;
     notifyListeners();
   }
 }

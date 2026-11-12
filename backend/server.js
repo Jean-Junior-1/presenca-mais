@@ -758,6 +758,102 @@ app.post('/api/sessions/:session_id/saida', async (req, res) => {
   }
 });
 
+// ==========================================
+// FALTAS POR TURMA E ALERTA DE REPROVAÇÃO
+// ==========================================
+pool.query('ALTER TABLE classes ADD COLUMN IF NOT EXISTS max_faltas INT DEFAULT 5')
+  .catch((err) => console.error('Erro ao criar coluna max_faltas:', err));
+pool.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS kind VARCHAR(30)')
+  .catch((err) => console.error('Erro ao criar coluna kind:', err));
+pool.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS class_id INT')
+  .catch((err) => console.error('Erro ao criar coluna class_id:', err));
+
+// Alunos da turma com a contagem de faltas e de atrasos
+async function alunosDaTurma(class_id) {
+  return pool.query(
+    `SELECT u.id, u.name, u.email,
+       (SELECT COUNT(*)::int
+          FROM class_sessions cs
+         WHERE cs.class_id = $1
+           AND cs.status = 'encerrada'
+           AND cs.started_at IS NOT NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM attendance_records a
+              WHERE a.session_id = cs.id AND a.student_id = u.id
+                AND a.entrada_em IS NOT NULL)
+           AND NOT EXISTS (
+             SELECT 1 FROM attendance_records a
+              WHERE a.class_id = $1 AND a.student_id = u.id
+                AND a.status = 'Compensada'
+                AND a.date::date = cs.session_date)
+           AND NOT EXISTS (
+             SELECT 1 FROM medical_certificates mc
+              WHERE mc.class_id = $1 AND mc.student_id = u.id
+                AND mc.status = 'Aceito'
+                AND mc.occurrence_date = cs.session_date)
+       ) AS faltas,
+       (SELECT COUNT(*)::int
+          FROM attendance_records a
+          JOIN class_sessions cs ON cs.id = a.session_id
+         WHERE a.student_id = u.id AND cs.class_id = $1
+           AND a.status = 'Atrasado'
+       ) AS atrasos
+     FROM users u
+     JOIN student_classes sc ON sc.student_id = u.id
+     WHERE sc.class_id = $1 AND u.role = 'aluno'
+     ORDER BY u.name`,
+    [class_id]
+  );
+}
+
+// Avisa (uma vez por quantidade de faltas) quem chegou ao limite
+async function verificarReprovacao(class_id) {
+  try {
+    const info = await pool.query(
+      'SELECT materia, turma, COALESCE(max_faltas, 5) AS max_faltas FROM classes WHERE id = $1',
+      [class_id]
+    );
+    if (info.rows.length === 0) return;
+    const { materia, turma, max_faltas } = info.rows[0];
+
+    const alunos = await alunosDaTurma(class_id);
+    for (const a of alunos.rows) {
+      if (a.faltas < max_faltas) continue;
+      const msg = `Você atingiu o limite de faltas em ${materia} (${turma}): ${a.faltas} de ${max_faltas}. ` +
+        'Você está reprovado por falta nesta matéria. Envie uma justificativa para não ser reprovado.';
+      await pool.query(
+        `INSERT INTO notifications (user_id, certificate_id, message, kind, class_id)
+         SELECT $1, NULL, $2, 'reprovacao', $3
+         WHERE NOT EXISTS (
+           SELECT 1 FROM notifications
+            WHERE user_id = $1 AND kind = 'reprovacao'
+              AND class_id = $3 AND message = $2)`,
+        [a.id, msg, class_id]
+      );
+    }
+  } catch (error) {
+    console.error('Erro ao verificar reprovação:', error);
+  }
+}
+
+// Depois que uma aula é finalizada, confere quem chegou ao limite
+app.use('/api/sessions/:session_id/encerrar', (req, res, next) => {
+  if (req.method === 'POST') {
+    res.on('finish', async () => {
+      try {
+        if (res.statusCode < 200 || res.statusCode >= 300) return;
+        const r = await pool.query(
+          'SELECT class_id FROM class_sessions WHERE id = $1',
+          [req.params.session_id]
+        );
+        if (r.rows[0]) await verificarReprovacao(r.rows[0].class_id);
+      } catch (error) {
+        console.error('Erro após encerrar aula:', error);
+      }
+    });
+  }
+  next();
+});
 app.post('/api/sessions/:session_id/encerrar', async (req, res) => {
   try {
     const content = String((req.body && req.body.content) || '').trim() || null;
@@ -1044,6 +1140,77 @@ app.post('/api/sessions/:session_id/liberar-codigo', async (req, res) => {
     res.status(500).json({ error: 'Erro ao liberar código.' });
   }
 });
+
+// ==========================================
+// PAINEL DA TURMA (PROFESSOR)
+// ==========================================
+app.get('/api/classes/:class_id/panel', async (req, res) => {
+  try {
+    const { class_id } = req.params;
+
+    const turma = await pool.query(
+      `SELECT id, materia, turma, COALESCE(max_faltas, 5) AS max_faltas
+         FROM classes WHERE id = $1`,
+      [class_id]
+    );
+    if (turma.rows.length === 0) {
+      return res.status(404).json({ error: 'Turma não encontrada.' });
+    }
+
+    const alunos = await alunosDaTurma(class_id);
+
+    const aulas = await pool.query(
+      `SELECT cs.id,
+              TO_CHAR(COALESCE(cs.session_date, cs.started_at::date), 'DD/MM/YYYY') AS data,
+              cs.status, cs.content,
+              (SELECT COUNT(*)::int FROM attendance_records a
+                WHERE a.session_id = cs.id AND a.entrada_em IS NOT NULL) AS presentes
+         FROM class_sessions cs
+        WHERE cs.class_id = $1 AND cs.started_at IS NOT NULL
+        ORDER BY cs.started_at DESC
+        LIMIT 10`,
+      [class_id]
+    );
+
+    const total = await pool.query(
+      `SELECT COUNT(*)::int AS total FROM class_sessions
+        WHERE class_id = $1 AND status = 'encerrada' AND started_at IS NOT NULL`,
+      [class_id]
+    );
+
+    res.status(200).json({
+      turma: turma.rows[0],
+      aulas_encerradas: total.rows[0].total,
+      alunos: alunos.rows,
+      aulas: aulas.rows,
+    });
+  } catch (error) {
+    console.error('Erro no painel da turma:', error);
+    res.status(500).json({ error: 'Erro ao carregar o painel da turma.' });
+  }
+});
+
+app.patch('/api/classes/:class_id/max-faltas', async (req, res) => {
+  try {
+    const limite = Number(req.body && req.body.max_faltas);
+    if (!Number.isInteger(limite) || limite < 1 || limite > 99) {
+      return res.status(400).json({ error: 'Informe um limite entre 1 e 99 faltas.' });
+    }
+    const r = await pool.query(
+      'UPDATE classes SET max_faltas = $1 WHERE id = $2 RETURNING id',
+      [limite, req.params.class_id]
+    );
+    if (r.rows.length === 0) {
+      return res.status(404).json({ error: 'Turma não encontrada.' });
+    }
+    await verificarReprovacao(req.params.class_id);
+    res.status(200).json({ message: 'Limite de faltas atualizado.', max_faltas: limite });
+  } catch (error) {
+    console.error('Erro ao salvar limite de faltas:', error);
+    res.status(500).json({ error: 'Erro ao salvar o limite.' });
+  }
+});
+
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`🚀 Servidor rodando na porta ${PORT}`);

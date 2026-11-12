@@ -53,22 +53,30 @@ class _LoginScreenState extends State<LoginScreen> {
       );
 
       if (success && mounted) {
-        if (_selectedRole == 'professor') {
+        // A tela é decidida pelo perfil da conta, vindo do servidor
+        final papel = (authProvider.userRole ?? '').toLowerCase();
+        final id = authProvider.userId;
+
+        if (papel == 'professor') {
           Navigator.pushReplacement(
             context,
             MaterialPageRoute(builder: (context) => const TeacherDashboardScreen()),
           );
-        } else {
-          // Redireciona para o painel do aluno que criamos
+        } else if (id != null) {
           Navigator.pushReplacement(
             context,
-            MaterialPageRoute(builder: (context) => const StudentDashboardScreen(studentId: 1)),
+            MaterialPageRoute(builder: (context) => StudentDashboardScreen(studentId: id)),
+          );
+        } else {
+          CustomFeedback.showError(
+            context,
+            'Não foi possível identificar o usuário. Tente novamente.',
           );
         }
       } else if (mounted) {
         CustomFeedback.showError(
-          context, 
-          'Credenciais inválidas ou erro no servidor'
+          context,
+          'Credenciais inválidas ou erro no servidor',
         );
       }
     }

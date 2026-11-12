@@ -986,6 +986,45 @@ app.get('/api/classes/:class_id/sessions/report', async (req, res) => {
     res.status(500).json({ error: 'Erro ao gerar relatório.' });
   }
 });
+// Faltas do aluno por turma (aulas encerradas sem entrada, sem compensação e sem atestado aceito)
+app.get('/api/student/:student_id/absences', async (req, res) => {
+  try {
+    const { student_id } = req.params;
+    const r = await pool.query(
+      `SELECT sc.class_id,
+        (SELECT COUNT(*)::int
+           FROM class_sessions cs
+          WHERE cs.class_id = sc.class_id
+            AND cs.status = 'encerrada'
+            AND cs.started_at IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM attendance_records a
+               WHERE a.session_id = cs.id
+                 AND a.student_id = sc.student_id
+                 AND a.entrada_em IS NOT NULL)
+            AND NOT EXISTS (
+              SELECT 1 FROM attendance_records a
+               WHERE a.class_id = sc.class_id
+                 AND a.student_id = sc.student_id
+                 AND a.status = 'Compensada'
+                 AND a.date::date = cs.session_date)
+            AND NOT EXISTS (
+              SELECT 1 FROM medical_certificates mc
+               WHERE mc.class_id = sc.class_id
+                 AND mc.student_id = sc.student_id
+                 AND mc.status = 'Aceito'
+                 AND mc.occurrence_date = cs.session_date)
+        ) AS absences
+       FROM student_classes sc
+       WHERE sc.student_id = $1`,
+      [student_id]
+    );
+    res.status(200).json(r.rows);
+  } catch (error) {
+    console.error('❌ Erro ao calcular faltas:', error);
+    res.status(500).json({ error: 'Erro ao calcular faltas.' });
+  }
+});
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {

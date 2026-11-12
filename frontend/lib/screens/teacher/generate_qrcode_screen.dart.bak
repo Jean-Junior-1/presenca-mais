@@ -425,3 +425,4 @@ class _GenerateQrcodeScreenState extends State<GenerateQrcodeScreen> {
     );
   }
 }
+bak
