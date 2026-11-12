@@ -8,3 +8,11 @@
 # Datasource local storage ignored files
 /dataSources/
 /dataSources.local.xml
+# Backups e arquivos soltos
+*.zip
+*.bak
+*.bak2
+*.bak3
+backend/server.js.*
+erros_*.txt
+relatorio.*

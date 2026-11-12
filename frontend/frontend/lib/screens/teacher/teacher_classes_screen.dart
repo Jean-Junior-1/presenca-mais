@@ -12,7 +12,7 @@ class TeacherClassesScreen extends StatefulWidget {
 
 class _TeacherClassesScreenState extends State<TeacherClassesScreen> {
   // Ajuste o IP se estiver a testar num telemóvel físico (ex: 'http://192.168.1.X:3000/api')
-  final String _baseUrl = 'http://localhost:3000/api';
+  final String _baseUrl = 'https://presenca-mais.onrender.com/api';
   
   List<dynamic> _turmas = [];
   bool _isLoading = true;

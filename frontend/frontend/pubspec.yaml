@@ -19,6 +19,9 @@ dependencies:
   qr_flutter: ^4.1.0
   mobile_scanner: ^5.1.1  # <-- Para abrir a câmara e ler o QR Code
   geolocator: ^13.0.2     # <-- Para capturar a localização GPS do aluno
+  file_picker: ^11.0.3
+  path_provider: ^2.1.6
+  open_filex: ^5.0.0
 
 dev_dependencies:
   flutter_test:

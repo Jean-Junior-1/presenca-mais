@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
@@ -16,7 +17,7 @@ class GenerateQrcodeScreen extends StatefulWidget {
 }
 
 class _GenerateQrcodeScreenState extends State<GenerateQrcodeScreen> {
-  final String _baseUrl = 'http://localhost:3000/api';
+  final String _baseUrl = 'https://presenca-mais.onrender.com/api';
   List<dynamic> _turmasDisponiveis = [];
   bool _isLoadingTurmas = true;
   dynamic _turmaSelecionada;

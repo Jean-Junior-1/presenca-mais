@@ -12,7 +12,7 @@ class ClassDetailsScreen extends StatefulWidget {
 }
 
 class _ClassDetailsScreenState extends State<ClassDetailsScreen> {
-  final String _baseUrl = 'http://localhost:3000/api';
+  final String _baseUrl = 'https://presenca-mais.onrender.com/api';
   List<dynamic> _alunosMatriculados = [];
   bool _isLoading = true;
 
