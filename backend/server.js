@@ -1211,6 +1211,70 @@ app.patch('/api/classes/:class_id/max-faltas', async (req, res) => {
   }
 });
 
+// ==========================================
+// 8. LOCAIS DA CHAMADA
+// ==========================================
+pool.query(`
+  CREATE TABLE IF NOT EXISTS locais_aula (
+    id SERIAL PRIMARY KEY,
+    nome VARCHAR(150) NOT NULL,
+    endereco VARCHAR(255)
+  );
+  ALTER TABLE class_sessions ADD COLUMN IF NOT EXISTS local_id INT;
+  INSERT INTO locais_aula (nome, endereco)
+  SELECT 'UNAMA - Alcindo Cacela', 'Av. Alcindo Cacela, 287 - Umarizal, Belém - PA, 66060-902'
+  WHERE NOT EXISTS (SELECT 1 FROM locais_aula WHERE nome = 'UNAMA - Alcindo Cacela');
+`).catch((err) => console.error('Erro ao criar locais:', err));
+
+app.get('/api/locais', async (req, res) => {
+  try {
+    const r = await pool.query('SELECT id, nome, endereco FROM locais_aula ORDER BY nome');
+    res.status(200).json(r.rows);
+  } catch (error) {
+    console.error('Erro ao listar locais:', error);
+    res.status(500).json({ error: 'Erro ao listar locais.' });
+  }
+});
+
+app.post('/api/locais', async (req, res) => {
+  try {
+    const nome = String((req.body && req.body.nome) || '').trim();
+    const endereco = String((req.body && req.body.endereco) || '').trim() || null;
+    if (!nome) {
+      return res.status(400).json({ error: 'Informe o nome do local.' });
+    }
+    const r = await pool.query(
+      'INSERT INTO locais_aula (nome, endereco) VALUES ($1, $2) RETURNING id, nome, endereco',
+      [nome, endereco]
+    );
+    res.status(201).json(r.rows[0]);
+  } catch (error) {
+    console.error('Erro ao criar local:', error);
+    res.status(500).json({ error: 'Erro ao criar local.' });
+  }
+});
+
+app.post('/api/sessions/:session_id/local', async (req, res) => {
+  try {
+    const localId = Number(req.body && req.body.local_id);
+    if (!localId) {
+      return res.status(400).json({ error: 'Escolha um local.' });
+    }
+    const r = await pool.query(
+      `UPDATE class_sessions SET local_id = $2
+       WHERE id = $1 AND status IN ('aberta', 'saida')
+       RETURNING id`,
+      [req.params.session_id, localId]
+    );
+    if (r.rows.length === 0) {
+      return res.status(400).json({ error: 'Esta aula não está aberta.' });
+    }
+    res.status(200).json({ message: 'Local atualizado.' });
+  } catch (error) {
+    console.error('Erro ao definir local:', error);
+    res.status(500).json({ error: 'Erro ao definir local.' });
+  }
+});
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`🚀 Servidor rodando na porta ${PORT}`);
