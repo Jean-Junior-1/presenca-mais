@@ -901,6 +901,9 @@ app.post('/api/classes/:class_id/qr-token', async (req, res) => {
 // VALIDAÇÃO GPS DAS ÁREAS DE PRESENÇA
 // ==========================================
 pool.query(`
+    ALTER TABLE locais_aula ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+  ALTER TABLE locais_aula ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+  ALTER TABLE locais_aula ADD COLUMN IF NOT EXISTS raio_metros INTEGER DEFAULT 200;
   UPDATE locais_aula
   SET latitude = -1.438850,
       longitude = -48.478720,
