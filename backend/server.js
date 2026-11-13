@@ -897,6 +897,87 @@ app.post('/api/classes/:class_id/qr-token', async (req, res) => {
   }
 });
 
+// ==========================================
+// VALIDAÇÃO GPS DAS ÁREAS DE PRESENÇA
+// ==========================================
+pool.query(`
+  UPDATE locais_aula
+  SET latitude = -1.438850,
+      longitude = -48.478720,
+      raio_metros = 200
+  WHERE nome = 'UNAMA - Alcindo Cacela'
+    AND latitude IS NULL;
+
+  INSERT INTO locais_aula (nome, endereco, latitude, longitude, raio_metros)
+  SELECT
+    'UNAMA - Campus Alcindo Cacela',
+    'Av. Alcindo Cacela, 287 - Umarizal, Belém - PA, 66060-902',
+    -1.438850, -48.478720, 200
+  WHERE NOT EXISTS (
+    SELECT 1 FROM locais_aula
+    WHERE nome IN ('UNAMA - Alcindo Cacela', 'UNAMA - Campus Alcindo Cacela')
+  );
+`).catch(err => console.error('Erro ao configurar área GPS:', err));
+
+function distanciaMetros(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const rad = valor => valor * Math.PI / 180;
+  const dLat = rad(lat2 - lat1);
+  const dLon = rad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(rad(lat1)) * Math.cos(rad(lat2)) *
+    Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+async function verificarPosicao(sessionId, latitude, longitude) {
+  const lat = Number(latitude);
+  const lon = Number(longitude);
+
+  if (
+    latitude == null || longitude == null ||
+    !Number.isFinite(lat) || !Number.isFinite(lon) ||
+    lat < -90 || lat > 90 || lon < -180 || lon > 180
+  ) {
+    return { ok: false, motivo: 'Não foi possível obter sua localização GPS. Ative o GPS e tente novamente.' };
+  }
+
+  const r = await pool.query(
+    `SELECT l.latitude, l.longitude, l.raio_metros, l.nome
+     FROM class_sessions cs
+     JOIN classes c ON c.id = cs.class_id
+     LEFT JOIN locais_aula l ON l.id = COALESCE(cs.local_id, c.local_id)
+     WHERE cs.id = $1`,
+    [sessionId]
+  );
+
+  if (
+    r.rows.length === 0 ||
+    r.rows[0].latitude == null ||
+    r.rows[0].longitude == null
+  ) {
+    return {
+      ok: false,
+      motivo: 'O local desta aula não possui coordenadas GPS configuradas. Solicite ao professor que configure o local.'
+    };
+  }
+
+  const local = r.rows[0];
+  const distancia = Math.round(distanciaMetros(
+    lat, lon, Number(local.latitude), Number(local.longitude)
+  ));
+  const raio = Number(local.raio_metros) || 200;
+
+  if (distancia > raio) {
+    return {
+      ok: false,
+      motivo: `Você está fora da área permitida (${local.nome}). Distância: ${distancia} m. Limite: ${raio} m.`
+    };
+  }
+
+  return { ok: true };
+}
 app.post('/api/student/check-in', async (req, res) => {
   try {
     const { student_id, token } = req.body;
@@ -922,6 +1003,10 @@ app.post('/api/student/check-in', async (req, res) => {
       return res.status(403).json({ error: 'Você não está matriculado nesta turma.' });
     }
 
+    const gps = await verificarPosicao(info.session_id, req.body.latitude, req.body.longitude);
+    if (!gps.ok) {
+      return res.status(403).json({ error: gps.motivo });
+    }
     if (info.tipo === 'saida') {
       const entrada = await pool.query(
         `SELECT id, saida_em FROM attendance_records
@@ -993,6 +1078,10 @@ app.post('/api/student/check-in-manual', async (req, res) => {
     }
     if (!(await isEnrolled(student_id, class_id))) {
       return res.status(403).json({ error: 'Você não está matriculado nesta turma.' });
+    }
+    const gps = await verificarPosicao(sessao.id, req.body.latitude, req.body.longitude);
+    if (!gps.ok) {
+      return res.status(403).json({ error: gps.motivo });
     }
     const jaEntrou = await pool.query(
       `SELECT 1 FROM attendance_records
@@ -1281,6 +1370,7 @@ app.post('/api/sessions/:session_id/local', async (req, res) => {
 pool.query(`
   ALTER TABLE locais_aula ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
   ALTER TABLE locais_aula ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+  ALTER TABLE locais_aula ADD COLUMN IF NOT EXISTS raio_metros INTEGER DEFAULT 200;
   ALTER TABLE classes ADD COLUMN IF NOT EXISTS local_id INT;
 `).catch((err) => console.error('Erro ao criar colunas de local:', err));
 
