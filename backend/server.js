@@ -1275,6 +1275,72 @@ app.post('/api/sessions/:session_id/local', async (req, res) => {
     res.status(500).json({ error: 'Erro ao definir local.' });
   }
 });
+// ==========================================
+// 9. LOCAL DA TURMA E SAÍDA PENDENTE
+// ==========================================
+pool.query(`
+  ALTER TABLE locais_aula ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+  ALTER TABLE locais_aula ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+  ALTER TABLE classes ADD COLUMN IF NOT EXISTS local_id INT;
+`).catch((err) => console.error('Erro ao criar colunas de local:', err));
+
+// Professor: define o local padrão da turma
+app.post('/api/classes/:class_id/local-da-turma', async (req, res) => {
+  try {
+    const localId = Number(req.body && req.body.local_id);
+    if (!localId) {
+      return res.status(400).json({ error: 'Escolha um local.' });
+    }
+    await pool.query('UPDATE classes SET local_id = $2 WHERE id = $1', [req.params.class_id, localId]);
+    res.status(200).json({ message: 'Local da turma atualizado.' });
+  } catch (error) {
+    console.error('Erro ao definir local da turma:', error);
+    res.status(500).json({ error: 'Erro ao definir local da turma.' });
+  }
+});
+
+// Professor: cria ou atualiza o local com coordenadas
+app.post('/api/locais/coordenadas', async (req, res) => {
+  try {
+    const { nome, endereco, latitude, longitude } = req.body || {};
+    if (!nome || latitude == null || longitude == null) {
+      return res.status(400).json({ error: 'Informe nome e coordenadas do local.' });
+    }
+    const r = await pool.query(
+      `INSERT INTO locais_aula (nome, endereco, latitude, longitude)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, nome, endereco, latitude, longitude`,
+      [String(nome).trim(), endereco || null, Number(latitude), Number(longitude)]
+    );
+    res.status(201).json(r.rows[0]);
+  } catch (error) {
+    console.error('Erro ao salvar local com coordenadas:', error);
+    res.status(500).json({ error: 'Erro ao salvar local.' });
+  }
+});
+
+// Saídas pendentes: alunos com entrada que não registraram saída após o encerramento
+app.get('/api/classes/:class_id/saidas-pendentes', async (req, res) => {
+  try {
+    const r = await pool.query(
+      `SELECT u.name AS aluno, a.session_id,
+              TO_CHAR(cs.session_date, 'YYYY-MM-DD') AS data
+       FROM attendance_records a
+       JOIN class_sessions cs ON cs.id = a.session_id
+       JOIN users u ON u.id = a.student_id
+       WHERE cs.class_id = $1
+         AND cs.status = 'encerrada'
+         AND a.entrada_em IS NOT NULL
+         AND a.saida_em IS NULL
+       ORDER BY cs.session_date DESC, u.name`,
+      [req.params.class_id]
+    );
+    res.status(200).json(r.rows);
+  } catch (error) {
+    console.error('Erro ao listar saídas pendentes:', error);
+    res.status(500).json({ error: 'Erro ao listar saídas pendentes.' });
+  }
+});
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`🚀 Servidor rodando na porta ${PORT}`);
