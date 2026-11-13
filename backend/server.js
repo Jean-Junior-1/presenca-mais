@@ -980,7 +980,7 @@ async function verificarPosicao(sessionId, latitude, longitude) {
 }
 app.post('/api/student/check-in', async (req, res) => {
   try {
-    const { student_id, token } = req.body;
+    const { student_id, token, latitude, longitude } = req.body;
     if (!student_id || !token) {
       return res.status(400).json({ error: 'QR Code inválido.' });
     }
@@ -1056,7 +1056,7 @@ app.post('/api/student/check-in', async (req, res) => {
 
 app.post('/api/student/check-in-manual', async (req, res) => {
   try {
-    const { student_id, class_id, codigo } = req.body;
+    const { student_id, class_id, codigo, latitude, longitude } = req.body;
     if (!student_id || !class_id || !codigo) {
       return res.status(400).json({ error: 'Informe o código da aula.' });
     }
