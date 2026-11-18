@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const { Pool } = require('pg');
 require('dotenv').config();
+const { registrarRotasAuth } = require('./src/auth');
 
 const app = express();
 
@@ -135,6 +136,8 @@ function formatarDataBR(isoDate) {
 }
 
 // ==========================================
+registrarRotasAuth(app, pool);
+
 // 3. AUTENTICAÇÃO
 // ==========================================
 app.post('/register', async (req, res) => {
